@@ -18,9 +18,13 @@
  */
 package org.apache.fineract.infrastructure.jobs.service;
 
+import java.util.Collection;
+
 public interface JobRegisterService {
 
     public void executeJob(Long jobId);
+
+    public void executeJob(Long jobId, Collection<Long> loanIds);
 
     public void rescheduleJob(Long jobId);
 

@@ -18,6 +18,8 @@
  */
 package org.apache.fineract.portfolio.loanaccount.service;
 
+import java.util.Collection;
+
 import org.apache.fineract.infrastructure.jobs.exception.JobExecutionException;
 
 
@@ -25,6 +27,10 @@ public interface LoanSchedularService {
 
     void applyChargeForOverdueLoans() throws JobExecutionException;
 
+    void applyChargeForOverdueLoans(Collection<Long> loanIds) throws JobExecutionException;
+
     void recalculateInterest() throws JobExecutionException;
+
+    void recalculateInterest(Collection<Long> loanIds) throws JobExecutionException;
 
 }

@@ -20,6 +20,7 @@ package org.apache.fineract.infrastructure.jobs.service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Properties;
@@ -28,13 +29,19 @@ import java.util.TimeZone;
 import javax.annotation.PostConstruct;
 
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
+import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
 import org.apache.fineract.infrastructure.core.exception.PlatformInternalServerException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.jobs.annotation.CronMethodParser;
 import org.apache.fineract.infrastructure.jobs.annotation.CronMethodParser.ClassMethodNamesPair;
 import org.apache.fineract.infrastructure.jobs.domain.ScheduledJobDetail;
 import org.apache.fineract.infrastructure.jobs.domain.SchedulerDetail;
+import org.apache.fineract.infrastructure.jobs.exception.JobExecutionException;
 import org.apache.fineract.infrastructure.jobs.exception.JobNotFoundException;
+import org.apache.fineract.portfolio.loanaccount.service.LoanAccrualPlatformService;
+import org.apache.fineract.portfolio.loanaccount.service.LoanArrearsAgingService;
+import org.apache.fineract.portfolio.loanaccount.service.LoanSchedularService;
+import org.apache.fineract.scheduledjobs.service.ScheduledJobRunnerService;
 import org.apache.fineract.infrastructure.security.service.TenantDetailsService;
 import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
@@ -254,6 +261,36 @@ public class JobRegisterServiceImpl implements JobRegisterService, ApplicationLi
         final ScheduledJobDetail scheduledJobDetail = this.schedularWritePlatformService.findByJobId(jobId);
         if (scheduledJobDetail == null) { throw new JobNotFoundException(String.valueOf(jobId)); }
         executeJob(scheduledJobDetail, null);
+    }
+
+    @Override
+    public void executeJob(final Long jobId, final Collection<Long> loanIds) {
+        if (loanIds == null || loanIds.isEmpty()) {
+            throw new PlatformDataIntegrityException("error.msg.job.loanIds.empty", "loanIds must not be empty", "loanIds");
+        }
+        final ScheduledJobDetail scheduledJobDetail = this.schedularWritePlatformService.findByJobId(jobId);
+        if (scheduledJobDetail == null) { throw new JobNotFoundException(String.valueOf(jobId)); }
+        final String jobName = scheduledJobDetail.getJobName();
+        try {
+            if (JobName.RECALCULATE_INTEREST_FOR_LOAN.toString().equals(jobName)) {
+                this.applicationContext.getBean(LoanSchedularService.class).recalculateInterest(loanIds);
+            } else if (JobName.APPLY_CHARGE_TO_OVERDUE_LOAN_INSTALLMENT.toString().equals(jobName)) {
+                this.applicationContext.getBean(LoanSchedularService.class).applyChargeForOverdueLoans(loanIds);
+            } else if (JobName.UPDATE_LOAN_ARREARS_AGEING.toString().equals(jobName)) {
+                this.applicationContext.getBean(LoanArrearsAgingService.class).updateLoanArrearsAgeingDetails(loanIds);
+            } else if (JobName.ADD_ACCRUAL_ENTRIES.toString().equals(jobName)) {
+                this.applicationContext.getBean(LoanAccrualPlatformService.class).addAccrualAccounting(loanIds);
+            } else if (JobName.ADD_PERIODIC_ACCRUAL_ENTRIES.toString().equals(jobName)) {
+                this.applicationContext.getBean(LoanAccrualPlatformService.class).addPeriodicAccruals(loanIds);
+            } else if (JobName.UPDATE_LOAN_SUMMARY.toString().equals(jobName)) {
+                this.applicationContext.getBean(ScheduledJobRunnerService.class).updateLoanSummaryDetails(loanIds);
+            } else {
+                throw new PlatformDataIntegrityException("error.msg.job.loanIds.not.supported",
+                        "Job " + jobName + " does not support execution by loanIds", "jobId", jobId);
+            }
+        } catch (final JobExecutionException e) {
+            throw new PlatformDataIntegrityException("error.msg.job.execution.failed", e.getMessage(), "jobId", jobId);
+        }
     }
 
     @Override

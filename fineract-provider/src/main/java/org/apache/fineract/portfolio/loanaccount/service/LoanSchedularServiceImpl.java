@@ -65,6 +65,11 @@ public class LoanSchedularServiceImpl implements LoanSchedularService {
     @Override
     @CronTarget(jobName = JobName.APPLY_CHARGE_TO_OVERDUE_LOAN_INSTALLMENT)
     public void applyChargeForOverdueLoans() throws JobExecutionException {
+        applyChargeForOverdueLoans(null);
+    }
+
+    @Override
+    public void applyChargeForOverdueLoans(final Collection<Long> targetLoanIds) throws JobExecutionException {
 
 		if (ThreadLocalContextUtil.getVTReplicaMode()) {
 			this.jdbcTemplate.execute("SET workload = OLAP");
@@ -74,7 +79,7 @@ public class LoanSchedularServiceImpl implements LoanSchedularService {
         final Long penaltyWaitPeriodValue = this.configurationDomainService.retrievePenaltyWaitPeriod();
         final Boolean backdatePenalties = this.configurationDomainService.isBackdatePenaltiesEnabled();
         final Collection<OverdueLoanScheduleData> overdueLoanScheduledInstallments = this.loanReadPlatformService
-                .retrieveAllLoansWithOverdueInstallments(penaltyWaitPeriodValue,backdatePenalties);
+                .retrieveAllLoansWithOverdueInstallments(penaltyWaitPeriodValue, backdatePenalties, targetLoanIds);
 
         if (!overdueLoanScheduledInstallments.isEmpty()) {
             final StringBuilder sb = new StringBuilder();
@@ -124,6 +129,11 @@ public class LoanSchedularServiceImpl implements LoanSchedularService {
 	@Override
 	@CronTarget(jobName = JobName.RECALCULATE_INTEREST_FOR_LOAN)
 	public void recalculateInterest() throws JobExecutionException {
+		recalculateInterest(null);
+	}
+
+	@Override
+	public void recalculateInterest(final Collection<Long> targetLoanIds) throws JobExecutionException {
 		if (ThreadLocalContextUtil.getVTReplicaMode()) {
 			jdbcTemplate.execute("SET workload = OLAP");
 			jdbcTemplate.execute("USE @primary");
@@ -134,9 +144,9 @@ public class LoanSchedularServiceImpl implements LoanSchedularService {
 		Integer maxIntervalBetweenRetries = ThreadLocalContextUtil.getTenant()
 				.getConnection().getMaxIntervalBetweenRetries();
 		Collection<Long> loanIds = this.loanReadPlatformService
-				.fetchLoansForInterestRecalculation();
+				.fetchLoansForInterestRecalculation(targetLoanIds);
 		int i = 0;
-		if (!loanIds.isEmpty()) {
+		if (loanIds != null && !loanIds.isEmpty()) {
 			final StringBuilder sb = new StringBuilder();
 			for (Long loanId : loanIds) {
 				logger.info("Loan ID " + loanId);
