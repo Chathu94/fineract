@@ -1505,21 +1505,37 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService {
     @Override
     public Collection<OverdueLoanScheduleData> retrieveAllLoansWithOverdueInstallments(final Long penaltyWaitPeriod,
             final Boolean backdatePenalties) {
+        return retrieveAllLoansWithOverdueInstallments(penaltyWaitPeriod, backdatePenalties, null);
+    }
+
+    @Override
+    public Collection<OverdueLoanScheduleData> retrieveAllLoansWithOverdueInstallments(final Long penaltyWaitPeriod,
+            final Boolean backdatePenalties, final Collection<Long> loanIds) {
         final MusoniOverdueLoanScheduleMapper rm = new MusoniOverdueLoanScheduleMapper();
 
         final StringBuilder sqlBuilder = new StringBuilder(400);
-        sqlBuilder.append("select ").append(rm.schema()).append(" where DATE_SUB(CURDATE(),INTERVAL ? DAY) > ls.duedate ")
+        sqlBuilder.append("select ").append(rm.schema()).append(" where DATE_SUB(CURDATE(),INTERVAL :penaltyWaitPeriod DAY) > ls.duedate ")
                 .append(" and ls.completed_derived <> 1 and mc.charge_applies_to_enum =1 ")
                 .append(" and ls.recalculated_interest_component <> 1 ")
                 .append(" and mc.charge_time_enum = 9 and ml.loan_status_id = 300 ")
                 .append(" and not exists (select 1 from l_yard_loan_freeze yf where yf.loan_id = ml.id and yf.status = 'FROZEN') ");
 
-        if (backdatePenalties) { return this.jdbcTemplate.query(sqlBuilder.toString(), rm, new Object[] { penaltyWaitPeriod }); }
+        final Map<String, Object> paramMap = new HashMap<>(2);
+        paramMap.put("penaltyWaitPeriod", penaltyWaitPeriod);
+
+        if (loanIds != null && !loanIds.isEmpty()) {
+            sqlBuilder.append(" and ml.id in (:loanIds)");
+            paramMap.put("loanIds", loanIds);
+        }
+
+        if (backdatePenalties) {
+            return this.namedParameterJdbcTemplate.query(sqlBuilder.toString(), paramMap, rm);
+        }
         // Only apply for duedate = yesterday (so that we don't apply
         // penalties on the duedate itself)
-        sqlBuilder.append(" and ls.duedate >= DATE_SUB(CURDATE(),INTERVAL (? + 1) DAY)");
+        sqlBuilder.append(" and ls.duedate >= DATE_SUB(CURDATE(),INTERVAL (:penaltyWaitPeriod + 1) DAY)");
 
-        return this.jdbcTemplate.query(sqlBuilder.toString(), rm, new Object[] { penaltyWaitPeriod, penaltyWaitPeriod });
+        return this.namedParameterJdbcTemplate.query(sqlBuilder.toString(), paramMap, rm);
 
     }
 
@@ -1608,6 +1624,11 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService {
 
     @Override
     public Collection<LoanScheduleAccrualData> retriveScheduleAccrualData() {
+        return retriveScheduleAccrualData(null);
+    }
+
+    @Override
+    public Collection<LoanScheduleAccrualData> retriveScheduleAccrualData(final Collection<Long> loanIds) {
 
         LoanScheduleAccrualMapper mapper = new LoanScheduleAccrualMapper();
         Date organisationStartDate = this.configurationDomainService.retrieveOrganisationStartDate();
@@ -1624,23 +1645,32 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService {
         if(organisationStartDate != null){
             sqlBuilder.append(" and ls.duedate > :organisationstartdate ");
         }
-//        sqlBuilder.append(" and loan.id = 1835246");
-        sqlBuilder.append(" order by loan.id,ls.duedate ");
-        Map<String, Object> paramMap = new HashMap<>(3);
+        Map<String, Object> paramMap = new HashMap<>(4);
         paramMap.put("active", LoanStatus.ACTIVE.getValue());
         paramMap.put("type", AccountingRuleType.ACCRUAL_PERIODIC.getValue());
         paramMap.put("organisationstartdate", formatter.print(new LocalDate(organisationStartDate)));
-        
-        return this.namedParameterJdbcTemplate.query(sqlBuilder.toString(), paramMap, mapper);       
+        if (loanIds != null && !loanIds.isEmpty()) {
+            sqlBuilder.append(" and loan.id in (:loanIds) ");
+            paramMap.put("loanIds", loanIds);
+        }
+//        sqlBuilder.append(" and loan.id = 1835246");
+        sqlBuilder.append(" order by loan.id,ls.duedate ");
+
+        return this.namedParameterJdbcTemplate.query(sqlBuilder.toString(), paramMap, mapper);
     }
 
     @Override
     public Collection<LoanScheduleAccrualData> retrivePeriodicAccrualData(final LocalDate tillDate) {
-        return retrivePeriodicAccrualData(tillDate, null);
+        return retrivePeriodicAccrualData(tillDate, (Collection<Long>) null);
     }
 
     @Override
     public Collection<LoanScheduleAccrualData> retrivePeriodicAccrualData(final LocalDate tillDate, Long loanId) {
+        return retrivePeriodicAccrualData(tillDate, loanId != null ? java.util.Collections.singletonList(loanId) : null);
+    }
+
+    @Override
+    public Collection<LoanScheduleAccrualData> retrivePeriodicAccrualData(final LocalDate tillDate, final Collection<Long> loanIds) {
 
         LoanSchedulePeriodicAccrualMapper mapper = new LoanSchedulePeriodicAccrualMapper();
         Date organisationStartDate = this.configurationDomainService.retrieveOrganisationStartDate();
@@ -1664,8 +1694,8 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService {
         if(organisationStartDate != null){
             sqlBuilder.append(" and ls.duedate > :organisationstartdate ");
         }
-        if (loanId != null) {
-            sqlBuilder.append(" and loan.id = :loanId ");
+        if (loanIds != null && !loanIds.isEmpty()) {
+            sqlBuilder.append(" and loan.id in (:loanIds) ");
         }
         sqlBuilder.append(" order by loan.id,ls.duedate ");
         Map<String, Object> paramMap = new HashMap<>(5);
@@ -1673,8 +1703,8 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService {
         paramMap.put("type", AccountingRuleType.ACCRUAL_PERIODIC.getValue());
         paramMap.put("tilldate", formatter.print(tillDate));
         paramMap.put("organisationstartdate", formatter.print(new LocalDate(organisationStartDate)));
-        if (loanId != null) {
-            paramMap.put("loanId", loanId);
+        if (loanIds != null && !loanIds.isEmpty()) {
+            paramMap.put("loanIds", loanIds);
         }
 
         return this.namedParameterJdbcTemplate.query(sqlBuilder.toString(), paramMap, mapper);
@@ -1833,6 +1863,11 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService {
 
     @Override
     public Collection<Long> fetchLoansForInterestRecalculation() {
+        return fetchLoansForInterestRecalculation(null);
+    }
+
+    @Override
+    public Collection<Long> fetchLoansForInterestRecalculation(final Collection<Long> loanIds) {
         StringBuilder sqlBuilder = new StringBuilder();
         sqlBuilder.append("SELECT ml.id FROM m_loan ml ");
         sqlBuilder.append(" INNER JOIN m_loan_repayment_schedule mr on mr.loan_id = ml.id ");
@@ -1845,20 +1880,23 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService {
         sqlBuilder.append(" left join m_loan_reschedule_request lrr on lrr.loan_id = ml.id");
         // this is to identify the applicable rates when base rate is changed
         sqlBuilder.append(" left join  m_floating_rates bfr on  bfr.is_base_lending_rate = 1");
-        sqlBuilder.append(" left join  m_floating_rates_periods bfrp on  bfr.id = bfrp.floating_rates_id and bfrp.created_date >= ?");
-        sqlBuilder.append(" WHERE ml.loan_status_id = ? ");
+        sqlBuilder.append(" left join  m_floating_rates_periods bfrp on  bfr.id = bfrp.floating_rates_id and bfrp.created_date >= :yesterday");
+        sqlBuilder.append(" WHERE ml.loan_status_id = :activeStatus ");
         sqlBuilder.append(" and ml.is_npa = 0 ");
         sqlBuilder.append(" and not exists (select 1 from l_yard_loan_freeze yf where yf.loan_id = ml.id and yf.status = 'FROZEN') ");
+        if (loanIds != null && !loanIds.isEmpty()) {
+            sqlBuilder.append(" and ml.id in (:loanIds) ");
+        }
         sqlBuilder.append(" and ((");
         sqlBuilder.append("ml.interest_recalculation_enabled = 1 ");
-        sqlBuilder.append(" and (ml.interest_recalcualated_on is null or ml.interest_recalcualated_on <> ?)");
+        sqlBuilder.append(" and (ml.interest_recalcualated_on is null or ml.interest_recalcualated_on <> :currentDate)");
         sqlBuilder.append(" and ((");
         sqlBuilder.append(" mr.completed_derived is false ");
-        sqlBuilder.append(" and mr.duedate < ? )");
-        sqlBuilder.append(" or dd.expected_disburse_date < ? )) ");
+        sqlBuilder.append(" and mr.duedate < :currentDate )");
+        sqlBuilder.append(" or dd.expected_disburse_date < :currentDate )) ");
         sqlBuilder.append(" or (");
         sqlBuilder.append(" fr.is_active = 1 and  frp.is_active = 1");
-        sqlBuilder.append(" and (frp.created_date >= ?  or ");
+        sqlBuilder.append(" and (frp.created_date >= :yesterday  or ");
         sqlBuilder.append("(bfrp.id is not null and frp.is_differential_to_base_lending_rate = 1 and frp.from_date >= bfrp.from_date)) ");
         sqlBuilder.append("and lrr.loan_id is null");
         sqlBuilder.append(" ))");
@@ -1867,8 +1905,14 @@ public class LoanReadPlatformServiceImpl implements LoanReadPlatformService {
             String currentdate = formatter.print(DateUtils.getLocalDateOfTenant());
             // will look only for yesterday modified rates
             String yesterday = formatter.print(DateUtils.getLocalDateOfTenant().minusDays(1));
-            return this.jdbcTemplate.queryForList(sqlBuilder.toString(), Long.class, new Object[] { yesterday,
-                    LoanStatus.ACTIVE.getValue(), currentdate, currentdate, currentdate, yesterday });
+            Map<String, Object> paramMap = new HashMap<>(4);
+            paramMap.put("yesterday", yesterday);
+            paramMap.put("activeStatus", LoanStatus.ACTIVE.getValue());
+            paramMap.put("currentDate", currentdate);
+            if (loanIds != null && !loanIds.isEmpty()) {
+                paramMap.put("loanIds", loanIds);
+            }
+            return this.namedParameterJdbcTemplate.queryForList(sqlBuilder.toString(), paramMap, Long.class);
         } catch (final EmptyResultDataAccessException e) {
             return null;
         }

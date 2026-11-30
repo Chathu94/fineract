@@ -18,6 +18,7 @@
  */
 package org.apache.fineract.infrastructure.jobs.api;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import javax.ws.rs.Consumes;
@@ -39,6 +40,7 @@ import org.apache.fineract.commands.service.CommandWrapperBuilder;
 import org.apache.fineract.commands.service.PortfolioCommandSourceWritePlatformService;
 import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
+import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
 import org.apache.fineract.infrastructure.core.exception.UnrecognizedQueryParamException;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
 import org.apache.fineract.infrastructure.core.serialization.ToApiJsonSerializer;
@@ -54,6 +56,11 @@ import org.apache.fineract.infrastructure.security.exception.NoAuthorizationExce
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 @Path("/jobs")
 @Consumes({ MediaType.APPLICATION_JSON })
@@ -125,7 +132,7 @@ public class SchedulerJobApiResource {
     @POST
     @Path("{" + SchedulerJobApiConstants.JOB_ID + "}")
     public Response executeJob(@PathParam(SchedulerJobApiConstants.JOB_ID) final Long jobId,
-            @QueryParam(SchedulerJobApiConstants.COMMAND) final String commandParam) {
+            @QueryParam(SchedulerJobApiConstants.COMMAND) final String commandParam, final String apiRequestBodyAsJson) {
         ThreadLocalContextUtil.executeReplicaQuery(this.dataSource, false);
         // check the logged in user have permissions to execute scheduler jobs
         final boolean hasNotPermission = this.context.authenticatedUser().hasNotPermissionForAnyOf("ALL_FUNCTIONS", "EXECUTEJOB_SCHEDULER");
@@ -135,12 +142,50 @@ public class SchedulerJobApiResource {
         }
         Response response = Response.status(400).build();
         if (is(commandParam, SchedulerJobApiConstants.COMMAND_EXECUTE_JOB)) {
-            this.jobRegisterService.executeJob(jobId);
-            response = Response.status(202).build();
+            final List<Long> loanIds = parseLoanIds(apiRequestBodyAsJson);
+            if (loanIds != null) {
+                this.jobRegisterService.executeJob(jobId, loanIds);
+                final JsonObject result = new JsonObject();
+                result.addProperty("jobId", jobId);
+                result.addProperty("loanIdsCount", loanIds.size());
+                result.addProperty("status", "completed");
+                response = Response.ok(result.toString()).build();
+            } else {
+                this.jobRegisterService.executeJob(jobId);
+                response = Response.status(202).build();
+            }
         } else {
             throw new UnrecognizedQueryParamException(SchedulerJobApiConstants.COMMAND, commandParam);
         }
         return response;
+    }
+
+    private List<Long> parseLoanIds(final String apiRequestBodyAsJson) {
+        if (StringUtils.isBlank(apiRequestBodyAsJson)) {
+            return null;
+        }
+        final JsonElement parsed = new JsonParser().parse(apiRequestBodyAsJson);
+        if (parsed == null || !parsed.isJsonObject() || !parsed.getAsJsonObject().has("loanIds")) {
+            return null;
+        }
+        final JsonElement loanIdsElement = parsed.getAsJsonObject().get("loanIds");
+        if (loanIdsElement == null || !loanIdsElement.isJsonArray()) {
+            throw new PlatformDataIntegrityException("error.msg.job.loanIds.invalid", "loanIds must be a JSON array of loan IDs",
+                    "loanIds");
+        }
+        final JsonArray loanIdsArray = loanIdsElement.getAsJsonArray();
+        if (loanIdsArray.size() == 0) {
+            throw new PlatformDataIntegrityException("error.msg.job.loanIds.empty", "loanIds array must not be empty", "loanIds");
+        }
+        final List<Long> loanIds = new ArrayList<>(loanIdsArray.size());
+        for (final JsonElement element : loanIdsArray) {
+            if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()) {
+                throw new PlatformDataIntegrityException("error.msg.job.loanIds.invalid",
+                        "Each element in loanIds must be a numeric loan ID", "loanIds");
+            }
+            loanIds.add(element.getAsLong());
+        }
+        return loanIds;
     }
 
     @PUT

@@ -18,11 +18,15 @@
  */
 package org.apache.fineract.portfolio.loanaccount.service;
 
+import java.util.Collection;
+
 import org.apache.fineract.portfolio.loanaccount.domain.Loan;
 
 public interface LoanArrearsAgingService {
 
     void updateLoanArrearsAgeingDetails();
+
+    void updateLoanArrearsAgeingDetails(Collection<Long> loanIds);
 
     void updateLoanArrearsAgeingDetailsWithOriginalSchedule(Loan loan);
 
